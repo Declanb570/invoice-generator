@@ -65,7 +65,7 @@
             font-weight: bold;
         }
         button:hover {
-            background: #0056b3;
+            opacity: 0.9;
         }
         button.secondary {
             background: #6c757d;
@@ -73,6 +73,47 @@
         }
         button.secondary:hover {
             background: #545b62;
+        }
+        button.add-item {
+            background: #28a745;
+        }
+        button.add-item:hover {
+            background: #1e7e34;
+        }
+        button.remove-item {
+            background: #dc3545;
+            font-size: 14px;
+            padding: 10px 16px;
+        }
+        button.remove-item:hover {
+            background: #b52b3d;
+        }
+        .items-container {
+            background: #f8f9fa;
+            padding: 15px;
+            border-radius: 4px;
+            margin-bottom: 15px;
+        }
+        .items-container h3 {
+            margin-top: 0;
+            margin-bottom: 10px;
+            font-size: 16px;
+            color: #555;
+        }
+        .item-row {
+            display: grid;
+            grid-template-columns: 2fr 1fr 1fr 1fr;
+            gap: 8px;
+            margin-bottom: 8px;
+            align-items: end;
+        }
+        @media (max-width: 500px) {
+            .item-row {
+                grid-template-columns: 1fr 1fr 1fr;
+            }
+            .item-row button {
+                grid-column: 1 / -1;
+            }
         }
         .preview {
             background: white;
@@ -145,14 +186,11 @@
             <label>Date</label>
             <input type="date" id="date">
 
-            <label>Item / Service</label>
-            <input type="text" id="item" placeholder="Logo Design" value="Logo Design">
-
-            <label>Price ($)</label>
-            <input type="number" id="price" placeholder="150" step="0.01" value="150">
-
-            <label>Quantity</label>
-            <input type="number" id="quantity" placeholder="1" min="1" value="1">
+            <div class="items-container">
+                <h3>Items</h3>
+                <div id="itemsContainer"></div>
+                <button type="button" class="add-item" onclick="addItem()">+ Add Item</button>
+            </div>
 
             <button type="button" onclick="updatePreview()">Update Preview</button>
             <button type="button" class="secondary" onclick="downloadPDF()">Download PDF</button>
@@ -191,19 +229,14 @@
                         <th style="text-align:right">Total</th>
                     </tr>
                 </thead>
-                <tbody>
-                    <tr>
-                        <td id="previewItem">Logo Design</td>
-                        <td style="text-align:right" id="previewPrice">$150.00</td>
-                        <td style="text-align:right" id="previewQuantity">1</td>
-                        <td style="text-align:right" id="previewLineTotal">$150.00</td>
-                    </tr>
+                <tbody id="previewItems">
+                    <!-- rows go here -->
                 </tbody>
             </table>
 
             <div style="text-align:right;">
-                <div style="font-size:18px; font-weight:bold;">
-                    Total: <span id="previewGrandTotal">$150.00</span>
+                <div class="total-row">
+                    Total: <span id="previewGrandTotal">$0.00</span>
                 </div>
             </div>
 
@@ -218,26 +251,60 @@
             return '$' + amount.toFixed(2);
         }
 
+        function addItem() {
+            const container = document.getElementById('itemsContainer');
+            const row = document.createElement('div');
+            row.className = 'item-row';
+            row.innerHTML = `
+                <input type="text" class="item-name" placeholder="Service or item" value="Service">
+                <input type="number" class="item-price" placeholder="0.00" step="0.01" value="0">
+                <input type="number" class="item-qty" placeholder="1" min="1" value="1">
+                <button type="button" class="remove-item" onclick="removeItem(this)">Remove</button>
+            `;
+            container.appendChild(row);
+            updatePreview();
+        }
+
+        function removeItem(button) {
+            button.closest('.item-row').remove();
+            updatePreview();
+        }
+
         function updatePreview() {
             const from = document.getElementById('from').value;
             const to = document.getElementById('to').value;
             const invoiceNumber = document.getElementById('invoiceNumber').value;
             const date = document.getElementById('date').value;
-            const item = document.getElementById('item').value;
-            const price = parseFloat(document.getElementById('price').value) || 0;
-            const quantity = parseInt(document.getElementById('quantity').value) || 1;
-
-            const lineTotal = price * quantity;
 
             document.getElementById('previewFrom').textContent = from || 'Your Name';
             document.getElementById('previewTo').textContent = to || 'Client Name';
             document.getElementById('previewInvoiceNumber').textContent = invoiceNumber || 'INV-001';
             document.getElementById('previewDate').textContent = date || new Date().toDateString();
-            document.getElementById('previewItem').textContent = item || 'Service';
-            document.getElementById('previewPrice').textContent = formatCurrency(price);
-            document.getElementById('previewQuantity').textContent = quantity;
-            document.getElementById('previewLineTotal').textContent = formatCurrency(lineTotal);
-            document.getElementById('previewGrandTotal').textContent = formatCurrency(lineTotal);
+
+            const tbody = document.getElementById('previewItems');
+            tbody.innerHTML = '';
+
+            let grandTotal = 0;
+
+            const rows = document.querySelectorAll('#itemsContainer .item-row');
+            rows.forEach(row => {
+                const name = row.querySelector('.item-name').value || 'Item';
+                const price = parseFloat(row.querySelector('.item-price').value) || 0;
+                const qty = parseInt(row.querySelector('.item-qty').value) || 1;
+                const lineTotal = price * qty;
+                grandTotal += lineTotal;
+
+                const tr = document.createElement('tr');
+                tr.innerHTML = `
+                    <td>${name}</td>
+                    <td style="text-align:right">${formatCurrency(price)}</td>
+                    <td style="text-align:right">${qty}</td>
+                    <td style="text-align:right">${formatCurrency(lineTotal)}</td>
+                `;
+                tbody.appendChild(tr);
+            });
+
+            document.getElementById('previewGrandTotal').textContent = formatCurrency(grandTotal);
         }
 
         function downloadPDF() {
@@ -253,19 +320,33 @@
             doc.text('Invoice #: ' + document.getElementById('invoiceNumber').value, 20, 60);
             doc.text('Date: ' + document.getElementById('date').value, 20, 70);
 
-            doc.text('Item: ' + document.getElementById('item').value, 20, 90);
-            doc.text('Price: ' + document.getElementById('price').value, 20, 100);
-            doc.text('Quantity: ' + document.getElementById('quantity').value, 20, 110);
+            let y = 90;
+            doc.text('Items:', 20, y);
+            y += 10;
 
-            const price = parseFloat(document.getElementById('price').value) || 0;
-            const quantity = parseInt(document.getElementById('quantity').value) || 1;
-            const total = price * quantity;
-            doc.text('Total: $' + total.toFixed(2), 20, 130);
+            const rows = document.querySelectorAll('#itemsContainer .item-row');
+            let grandTotal = 0;
+
+            rows.forEach(row => {
+                const name = row.querySelector('.item-name').value || 'Item';
+                const price = parseFloat(row.querySelector('.item-price').value) || 0;
+                const qty = parseInt(row.querySelector('.item-qty').value) || 1;
+                const lineTotal = price * qty;
+                grandTotal += lineTotal;
+
+                doc.text('- ' + name + ': $' + price.toFixed(2) + ' x ' + qty + ' = $' + lineTotal.toFixed(2), 20, y);
+                y += 10;
+            });
+
+            y += 5;
+            doc.setFontSize(14);
+            doc.text('Total: $' + grandTotal.toFixed(2), 20, y);
 
             doc.save('invoice-' + document.getElementById('invoiceNumber').value + '.pdf');
         }
 
         document.getElementById('date').valueAsDate = new Date();
+        addItem();
         updatePreview();
     </script>
 </body>
