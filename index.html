@@ -4,6 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>InvoicePro — Professional Invoices in Seconds</title>
+    <meta name="description" content="Create a professional invoice in seconds. Add multiple line items, tax, and download a PDF. Free, no account needed.">
     <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -118,6 +119,32 @@
         .actions .btn-primary { flex: 1; background: var(--primary); color: #fff; }
         .actions .btn-primary:hover { background: var(--primary-dark); }
         .actions .btn-ghost { background: #fff; border: 1px solid #cbd5e1; color: #334155; }
+
+        .hint { font-size: 12px; color: var(--muted); margin: 10px 0 0; line-height: 1.4; }
+
+        .saved-list { display: grid; gap: 8px; margin-top: 10px; }
+        .saved-item {
+            display: flex; align-items: center; gap: 8px;
+            padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px; background: #fff;
+        }
+        .saved-item .info { flex: 1; min-width: 0; }
+        .saved-item .name {
+            font-weight: 600; font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+        }
+        .saved-item .meta { font-size: 12px; color: var(--muted); margin-top: 2px; }
+        .saved-empty {
+            font-size: 13px; color: var(--muted); padding: 14px; line-height: 1.4;
+            background: #f8fafc; border: 1px dashed var(--border); border-radius: 10px;
+        }
+        .btn-small { padding: 7px 10px; font-size: 13px; }
+        .btn-danger-ghost { background: #fff; border: 1px solid #fecaca; color: #b91c1c; }
+        .btn-danger-ghost:hover { background: #fef2f2; }
+
+        .toast {
+            margin-top: 10px; font-size: 13px; color: var(--success-dark);
+            min-height: 18px; opacity: 0; transition: opacity 0.15s;
+        }
+        .toast.show { opacity: 1; }
 
         .preview-panel {
             position: sticky; top: 24px; background: #e2e8f0;
@@ -261,8 +288,16 @@
 
             <div class="actions">
                 <button type="button" class="btn btn-primary" onclick="downloadPDF()">Download PDF</button>
-                <button type="button" class="btn btn-ghost" onclick="resetForm()">Reset</button>
+                <button type="button" class="btn btn-ghost" onclick="newInvoice()">New invoice</button>
             </div>
+
+            <section class="form-section" style="margin-bottom:0">
+                <h2>Saved invoices</h2>
+                <div class="saved-list" id="savedList"></div>
+                <button type="button" class="btn btn-success" onclick="saveInvoice()">Save invoice</button>
+                <p class="hint">Saved invoices stay in this browser on this device only. Clearing your browser data deletes them.</p>
+                <div class="toast" id="saveStatus" role="status"></div>
+            </section>
         </form>
 
         <div class="preview-panel">
@@ -321,6 +356,12 @@
     <script>
         const $ = (id) => document.getElementById(id);
 
+        const DRAFT_KEY = 'invoicePro.draft.v1';
+        const SAVED_KEY = 'invoicePro.saved.v1';
+
+        let draftTimer = null;
+        let flashTimer = null;
+
         function formatCurrency(amount) {
             return '$' + amount.toFixed(2);
         }
@@ -340,13 +381,21 @@
         }
 
         function escapeHtml(str) {
-            return str.replace(/[&<>"']/g, (char) => ({
+            return String(str).replace(/[&<>"']/g, (char) => ({
                 '&': '&amp;',
                 '<': '&lt;',
                 '>': '&gt;',
                 '"': '&quot;',
                 "'": '&#39;'
             }[char]));
+        }
+
+        function flash(message) {
+            const el = $('saveStatus');
+            el.textContent = message;
+            el.classList.add('show');
+            clearTimeout(flashTimer);
+            flashTimer = setTimeout(() => el.classList.remove('show'), 2200);
         }
 
         function readItems() {
@@ -356,6 +405,14 @@
                 const qty = parseInt(row.querySelector('.item-qty').value, 10) || 1;
                 return { desc: desc || 'Item', price: price, qty: qty, lineTotal: price * qty };
             });
+        }
+
+        function readRawItems() {
+            return Array.from(document.querySelectorAll('#itemsContainer .item-row')).map((row) => ({
+                desc: row.querySelector('.item-desc').value,
+                price: parseFloat(row.querySelector('.item-price').value) || 0,
+                qty: parseInt(row.querySelector('.item-qty').value, 10) || 1
+            }));
         }
 
         function addItem(desc, price, qty) {
@@ -446,6 +503,8 @@
 
             $('formSubtotal').textContent = formatCurrency(subtotal);
             $('formTotal').textContent = formatCurrency(grandTotal);
+
+            scheduleDraft();
         }
 
         function setDates() {
@@ -454,6 +513,185 @@
             due.setDate(due.getDate() + 14);
             $('issueDate').value = toISO(today);
             $('dueDate').value = toISO(due);
+        }
+
+        function nextInvoiceNumber() {
+            const list = loadSaved();
+            let max = 0;
+            list.forEach((inv) => {
+                const match = /^INV-(\d+)$/i.exec((inv.invoiceNumber || '').trim());
+                if (match) max = Math.max(max, parseInt(match[1], 10));
+            });
+            return 'INV-' + String(max + 1).padStart(3, '0');
+        }
+
+        function loadSaved() {
+            try {
+                const raw = localStorage.getItem(SAVED_KEY);
+                const list = raw ? JSON.parse(raw) : [];
+                return Array.isArray(list) ? list : [];
+            } catch (err) {
+                return [];
+            }
+        }
+
+        function persistSaved(list) {
+            try {
+                localStorage.setItem(SAVED_KEY, JSON.stringify(list));
+            } catch (err) { /* storage full or unavailable */ }
+        }
+
+        function snapshot() {
+            return {
+                invoiceNumber: $('invoiceNumber').value.trim(),
+                fromName: $('fromName').value.trim(),
+                fromEmail: $('fromEmail').value.trim(),
+                fromAddress: $('fromAddress').value,
+                clientName: $('clientName').value.trim(),
+                clientEmail: $('clientEmail').value.trim(),
+                clientAddress: $('clientAddress').value,
+                issueDate: $('issueDate').value,
+                dueDate: $('dueDate').value,
+                taxRate: parseFloat($('taxRate').value) || 0,
+                notes: $('notes').value,
+                items: readRawItems(),
+                savedAt: new Date().toISOString()
+            };
+        }
+
+        function saveDraft() {
+            try {
+                localStorage.setItem(DRAFT_KEY, JSON.stringify(snapshot()));
+            } catch (err) { /* storage unavailable */ }
+        }
+
+        function loadDraft() {
+            try {
+                const raw = localStorage.getItem(DRAFT_KEY);
+                return raw ? JSON.parse(raw) : null;
+            } catch (err) {
+                return null;
+            }
+        }
+
+        function clearDraft() {
+            try {
+                localStorage.removeItem(DRAFT_KEY);
+            } catch (err) { /* ignore */ }
+        }
+
+        function scheduleDraft() {
+            clearTimeout(draftTimer);
+            draftTimer = setTimeout(saveDraft, 300);
+        }
+
+        function applyInvoice(inv) {
+            const fields = {
+                fromName: inv.fromName,
+                fromEmail: inv.fromEmail,
+                fromAddress: inv.fromAddress,
+                clientName: inv.clientName,
+                clientEmail: inv.clientEmail,
+                clientAddress: inv.clientAddress,
+                notes: inv.notes
+            };
+            Object.keys(fields).forEach((id) => {
+                if ($(id) && typeof fields[id] === 'string') $(id).value = fields[id];
+            });
+
+            $('invoiceNumber').value = inv.invoiceNumber || 'INV-001';
+            $('taxRate').value = inv.taxRate === undefined || inv.taxRate === null ? 0 : inv.taxRate;
+            if (inv.issueDate) $('issueDate').value = inv.issueDate;
+            if (inv.dueDate) $('dueDate').value = inv.dueDate;
+
+            $('itemsContainer').textContent = '';
+            const items = inv.items && inv.items.length ? inv.items : [{ desc: '', price: 0, qty: 1 }];
+            items.forEach((item) => addItem(item.desc || '', item.price, item.qty));
+            updatePreview();
+        }
+
+        function saveInvoice() {
+            const list = loadSaved();
+            const inv = snapshot();
+            inv.id = 'inv_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+            list.unshift(inv);
+            if (list.length > 20) list.length = 20;
+            persistSaved(list);
+            renderSaved();
+            saveDraft();
+            flash('Invoice saved');
+        }
+
+        function deleteInvoice(id) {
+            persistSaved(loadSaved().filter((inv) => inv.id !== id));
+            renderSaved();
+            flash('Deleted');
+        }
+
+        function renderSaved() {
+            const box = $('savedList');
+            box.textContent = '';
+            const list = loadSaved();
+
+            if (list.length === 0) {
+                const empty = document.createElement('div');
+                empty.className = 'saved-empty';
+                empty.textContent = 'No saved invoices yet. Click "Save invoice" to keep one.';
+                box.appendChild(empty);
+                return;
+            }
+
+            list.forEach((inv) => {
+                const row = document.createElement('div');
+                row.className = 'saved-item';
+
+                const info = document.createElement('div');
+                info.className = 'info';
+
+                const name = document.createElement('div');
+                name.className = 'name';
+                name.textContent = inv.invoiceNumber || 'Invoice';
+
+                const meta = document.createElement('div');
+                meta.className = 'meta';
+                const itemsTotal = (inv.items || []).reduce((sum, item) => sum + (item.price || 0) * (item.qty || 1), 0);
+                meta.textContent = (inv.fromName || 'Your business') + ' to ' + (inv.clientName || 'Client') + ' · ' + formatCurrency(itemsTotal);
+
+                info.append(name, meta);
+
+                const openBtn = document.createElement('button');
+                openBtn.type = 'button';
+                openBtn.className = 'btn btn-small';
+                openBtn.textContent = 'Open';
+                openBtn.addEventListener('click', () => {
+                    applyInvoice(inv);
+                    saveDraft();
+                    flash('Invoice loaded');
+                });
+
+                const delBtn = document.createElement('button');
+                delBtn.type = 'button';
+                delBtn.className = 'btn btn-small btn-danger-ghost';
+                delBtn.textContent = 'Delete';
+                delBtn.addEventListener('click', () => deleteInvoice(inv.id));
+
+                row.append(info, openBtn, delBtn);
+                box.appendChild(row);
+            });
+        }
+
+        function newInvoice() {
+            ['fromName', 'fromEmail', 'fromAddress', 'clientName', 'clientEmail', 'clientAddress', 'notes'].forEach((id) => {
+                $(id).value = '';
+            });
+            $('invoiceNumber').value = nextInvoiceNumber();
+            $('taxRate').value = '0';
+            $('itemsContainer').textContent = '';
+            setDates();
+            addItem('', 0, 1);
+            clearDraft();
+            updatePreview();
+            flash('New invoice started');
         }
 
         function downloadPDF() {
@@ -608,20 +846,14 @@
             doc.save(filename);
         }
 
-        function resetForm() {
-            ['fromName', 'fromEmail', 'fromAddress', 'clientName', 'clientEmail', 'clientAddress', 'notes'].forEach((id) => {
-                $(id).value = '';
-            });
-            $('invoiceNumber').value = 'INV-001';
-            $('taxRate').value = '0';
-            $('itemsContainer').textContent = '';
-            setDates();
+        setDates();
+        const draft = loadDraft();
+        if (draft) {
+            applyInvoice(draft);
+        } else {
             addItem('', 0, 1);
         }
-
-        setDates();
-        addItem('', 0, 1);
-        updatePreview();
+        renderSaved();
 
         document.getElementById('invoiceForm').addEventListener('input', updatePreview);
         document.getElementById('invoiceForm').addEventListener('change', updatePreview);
