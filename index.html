@@ -6,6 +6,7 @@
     <title>InvoicePro — Professional Invoices in Seconds</title>
     <meta name="description" content="Create a professional invoice in seconds. Add multiple line items, tax, and download a PDF. Free, no account needed.">
     <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
@@ -288,6 +289,7 @@
 
             <div class="actions">
                 <button type="button" class="btn btn-primary" onclick="downloadPDF()">Download PDF</button>
+                <button type="button" class="btn btn-ghost" onclick="exportObsidian()">Export for Obsidian</button>
                 <button type="button" class="btn btn-ghost" onclick="newInvoice()">New invoice</button>
             </div>
 
@@ -692,6 +694,97 @@
             clearDraft();
             updatePreview();
             flash('New invoice started');
+        }
+
+        // -------- Obsidian export --------
+        function slugify(text) {
+            return String(text || '').toLowerCase()
+                .replace(/[^a-z0-9]+/g, '-')
+                .replace(/(^-|-$)/g, '')
+                .replace(/-{2,}/g, '-') || 'untitled';
+        }
+
+        function mdLink(text) {
+            return '[[text]]'.replace('text', escapeMd(text));
+        }
+
+        function escapeMd(text) {
+            return String(text || '').replace(/[\[\]\\`]/g, '\\$&');
+        }
+
+        function buildInvoiceNote(inv) {
+            const clientName = inv.clientName || 'Unnamed Client';
+            const items = inv.items || [];
+            const subtotal = items.reduce((sum, item) => sum + (item.price || 0) * (item.qty || 1), 0);
+            const taxAmount = subtotal * ((inv.taxRate || 0) / 100);
+            const total = subtotal + taxAmount;
+
+            let md = '';
+            md += '---\n';
+            md += 'type: invoice\n';
+            md += 'number: ' + (inv.invoiceNumber || 'INV-000') + '\n';
+            md += 'client: ' + mdLink(clientName) + '\n';
+            md += 'total: ' + total.toFixed(2) + '\n';
+            md += 'date: ' + inv.issueDate + '\n';
+            md += 'due: ' + inv.dueDate + '\n';
+            md += '---\n\n';
+            md += '# ' + (inv.invoiceNumber || 'INV-000') + ' — ' + escapeMd(clientName) + '\n\n';
+            md += '**Issued:** ' + inv.issueDate + ' · **Due:** ' + inv.dueDate + ' · **Tax:** ' + (inv.taxRate || 0) + '%\n\n';
+            md += '| Description | Qty | Unit price | Total |\n';
+            md += '|---|---|---|---|\n';
+            items.forEach((item) => {
+                const lineTotal = (item.price || 0) * (item.qty || 1);
+                md += '| ' + escapeMd(item.desc || 'Item') + ' | ' + (item.qty || 1) + ' | ' + (item.price || 0).toFixed(2) + ' | ' + lineTotal.toFixed(2) + ' |\n';
+            });
+            md += '\n**Subtotal:** ' + subtotal.toFixed(2) + ' · **Tax:** ' + taxAmount.toFixed(2) + ' · **Total:** ' + total.toFixed(2) + '\n\n';
+            if (inv.notes) {
+                md += '> ' + escapeMd(inv.notes) + '\n\n';
+            }
+            md += '---\n';
+            md += '[[' + escapeMd(clientName) + ']] · [Invoices](Invoices)\n';
+            return md;
+        }
+
+        function buildClientNote(inv) {
+            const clientName = inv.clientName || 'Unnamed Client';
+            let md = '';
+            md += '---\n';
+            md += 'type: client\n';
+            md += 'client: ' + escapeMd(clientName) + '\n';
+            md += '---\n\n';
+            md += '# ' + escapeMd(clientName) + '\n\n';
+            md += 'Invoices:\n';
+            md += '- [[' + (inv.invoiceNumber || 'INV-000') + ']]\n';
+            if (inv.clientEmail) md += '\n**Email:** ' + inv.clientEmail + '\n';
+            if (inv.clientAddress) md += '**Address:** ' + escapeMd(inv.clientAddress.replace(/\n/g, ' ')) + '\n';
+            return md;
+        }
+
+        async function exportObsidian() {
+            const inv = snapshot();
+            if (!inv.clientName) {
+                flash('Add a client name first');
+                return;
+            }
+
+            const zip = new JSZip();
+            const invoiceName = slugify((inv.invoiceNumber || 'INV-000')) + '.md';
+            const clientName = slugify(inv.clientName);
+            const clientFile = 'Clients/' + clientName + '.md';
+
+            zip.file('Invoices/' + invoiceName, buildInvoiceNote(inv));
+            zip.file(clientFile, buildClientNote(inv));
+
+            const blob = await zip.generateAsync({ type: 'blob' });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = 'invoice-' + (inv.invoiceNumber || 'INV-000') + '-obsidian.zip';
+            document.body.appendChild(a);
+            a.click();
+            document.body.removeChild(a);
+            URL.revokeObjectURL(url);
+            flash('Exported for Obsidian');
         }
 
         function downloadPDF() {
