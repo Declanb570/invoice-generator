@@ -6,6 +6,8 @@
     <title>InvoicePro — Professional Invoices in Seconds</title>
     <meta name="description" content="Create a professional invoice in seconds. Add multiple line items, tax, and download a PDF. Free, no account needed.">
     <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+<script src="https://js.stripe.com/v3/"></script>
+<script src="https://js.stripe.com/v3/"></script>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
@@ -286,9 +288,39 @@
                 </div>
             </section>
 
+            <section class="form-section" id="proSection" hidden>
+                <h2>Pro features</h2>
+                <div class="field">
+                    <label>
+                        <input type="checkbox" id="proCheckbox" hidden>
+                        <span>Custom logo</span>
+                        <small>(adds your logo to the invoice header)</small>
+                    </label>
+                </div>
+                <div class="field">
+                    <label>
+                        <input type="checkbox" id="proTemplatesCheckbox" hidden>
+                        <span>Multiple templates</span>
+                        <small>(3 invoice designs)</small>
+                    </label>
+                </div>
+                <div class="field">
+                    <label>
+                        <input type="checkbox" id="proNoWatermarkCheckbox" hidden>
+                        <span>Remove watermark</span>
+                        <small>(removes "Made with InvoicePro" note)</small>
+                    </label>
+                </div>
+            </section>
+
             <div class="actions">
                 <button type="button" class="btn btn-primary" onclick="downloadPDF()">Download PDF</button>
                 <button type="button" class="btn btn-ghost" onclick="newInvoice()">New invoice</button>
+                <div class="pro-link" id="proLinkContainer" style="margin-left:auto; align-self:end;">
+                    <a href="#" id="proPayLink" target="_blank" rel="noopener" style="display:inline-block; padding:10px 20px; background:#0affc3; color:#00875f; border-radius:999px; font-weight:600; font-size:13px; text-decoration:none;">
+                        Get Pro for $9/mo
+                    </a>
+                </div>
             </div>
 
             <section class="form-section" style="margin-bottom:0">
@@ -846,13 +878,39 @@
             doc.save(filename);
         }
 
-        setDates();
-        const draft = loadDraft();
-        if (draft) {
-            applyInvoice(draft);
-        } else {
-            addItem('', 0, 1);
-        }
+        // Stripe payment setup — client-side only, no backend needed
+        (function() {
+            // 1. Go to https://dashboard.stripe.com/payment-links
+            // 2. Create a new Payment Link (set amount to 9 or your desired price)
+            // 3. Copy the full URL and replace the string below
+            // 4. Set manualPaymentLink to that URL
+            const manualPaymentLink = '';
+
+            const proPayLink = document.getElementById('proPayLink');
+            if (proPayLink) {
+                proPayLink.addEventListener('click', function(e) {
+                    e.preventDefault();
+
+                    if (manualPaymentLink && manualPaymentLink.startsWith('http')) {
+                        window.open(manualPaymentLink, '_blank');
+                    } else {
+                        // Fallback: show instructions
+                        flash('Create a Payment Link in your Stripe Dashboard, then replace the manualPaymentLink variable with that URL.');
+                    }
+                });
+            }
+        })();
+
+        // Make Pro section visible when Pro features are discussed, or hide by default
+        document.getElementById('proSection').hidden = true;
+
+        // Simple toggle for Pro features visibility (for demo purposes)
+        document.getElementById('proCheckbox').addEventListener('change', function() {
+            const proSection = document.getElementById('proSection');
+            if (this.checked) {
+                proSection.hidden = false;
+            }
+        });
         renderSaved();
 
         document.getElementById('invoiceForm').addEventListener('input', updatePreview);
